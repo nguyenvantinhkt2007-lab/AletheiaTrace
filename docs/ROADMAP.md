@@ -1,0 +1,8 @@
+# Roadmap
+
+- v0.1: local triage, metadata, file integrity, descriptive features, comparison and reports.
+- v0.2: independently reviewed C2PA SDK adapter, schema validation, signed evidence manifests, resource-isolated decoding and richer tests.
+- v0.3: reproducible evaluation of research model-fingerprinting methods, open-set abstention, robustness tests and calibration. No model claims until validated.
+- v0.4: optional offline desktop interface, controlled deployment and reproducibility review.
+
+Not in scope: identifying or tracking people, mass surveillance, automated suspect scoring, unauthorized collection, or automatic decisions that affect rights.
