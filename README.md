@@ -2,14 +2,14 @@
 
 **Offline-first AI image provenance and forensic triage / Pháp chứng nguồn gốc ảnh AI.**
 
-Early MVP (0.1.0), for research and authorized examination of image files. Not a validated law-enforcement decision system. No personal identification, face matching, network scraping, or automated accusations.
+Early MVP (0.1.1), for research and authorized examination of image files. Not a validated law-enforcement decision system. No personal identification, face matching, network scraping, or automated accusations.
 
 ## Tính năng
 
 - SHA-256, file format and dimensions, bounded image decoding.
-- Metadata inventory; ComfyUI / A1111 fields treated as untrusted claims, never executed.
+- Metadata inventory and bounded extraction of selected ComfyUI API-prompt and A1111 settings; model/LoRA names are unverified claims, never executed.
 - Descriptive spectral and residual statistics; no unsupported AI/model verdict.
-- Exact and perceptual duplicate comparison against an explicitly supplied, authorized local corpus.
+- Exact and perceptual duplicate comparison against an explicitly supplied, authorized local corpus; low-contrast and color-collision safeguards (heuristic, not calibrated).
 - Batch processing; JSON and escaped HTML reports; no outbound network requests.
 - Explicit abstention: model attribution `not-run`, C2PA verification `unsupported` until validated adapters exist.
 
@@ -31,9 +31,17 @@ Output directory must be new. A directory input scans immediate regular image fi
 python -m unittest discover -s tests -v
 ```
 
+## Synthetic demo / Chạy thử
+
+```bash
+python examples/demo.py --out demo-output
+```
+
+The demo creates geometric images only, including a mock ComfyUI prompt and a JPEG derivative. It generates JSON/HTML reports and checks expected exact/approximate retrieval and abstention. In GitHub Actions, each successful CI run publishes synthetic demo reports as an artifact (no real evidence or personal images). See [Actions](../../actions).
+
 ## Giới hạn quan trọng / Limitations
 
-No claim of SD1.5, SDXL, FLUX, checkpoint, LoRA, seed or author identity without independently validated evidence. Metadata is mutable; a matching hash is not an attribution to a person. A perceptual distance is a retrieval hint, not an identity proof or probability. This is not a complete chain-of-custody system, signed evidence store, certified parser sandbox or C2PA validator. Never use a report alone for detention, arrest, sanctions or other adverse decisions. Restrict evidence access and obtain qualified human review.
+No claim of SD1.5, SDXL, FLUX, checkpoint, LoRA, seed or author identity without independently validated evidence. Metadata is mutable; a matching hash is not an attribution to a person. A perceptual distance is an uncalibrated retrieval hint, not an identity proof or probability. This is not a complete chain-of-custody system, signed evidence store, certified parser sandbox or C2PA validator. Never use a report alone for detention, arrest, sanctions or other adverse decisions. Restrict evidence access and obtain qualified human review.
 
 See [architecture](docs/ARCHITECTURE.md), [validation protocol](docs/VALIDATION.md), [security](SECURITY.md), and [roadmap](docs/ROADMAP.md).
 

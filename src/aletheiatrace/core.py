@@ -5,19 +5,24 @@ import hashlib
 import io
 import os
 import stat
+import struct
 import warnings
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter, PngImagePlugin
+from PIL import Image, ImageFilter, ImageOps, PngImagePlugin
 
 from . import __version__
+from .metadata import generation_claims
 
 MAX_BYTES = 25 * 1024 * 1024
 MAX_PIXELS = 16_000_000
 MAX_FILES = 200
 MAX_META_CHARS = 8192
+MIN_CONTRAST = 0.035
+MAX_MEAN_COLOR_DELTA = 24.0
+MAX_DHASH_DISTANCE = 6
 EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 FORMATS = {"PNG", "JPEG", "WEBP"}
 META_KEYS = ("prompt", "workflow", "parameters", "Software", "Comment",
@@ -85,7 +90,8 @@ def metadata_inventory(image: Image.Image, include_values: bool) -> dict:
     return {"fields": entries,
             "comfyui_hint": "workflow" in entries and "prompt" in entries,
             "a1111_hint": "parameters" in entries,
-            "raw_values_included": include_values}
+            "raw_values_included": include_values,
+            "generation_claims": generation_claims(values, include_values)}
 
 
 def dhash(image: Image.Image) -> str:
@@ -110,7 +116,10 @@ def describe(image: Image.Image) -> dict:
     y, z = np.ogrid[-128:128, -128:128]
     high = (y * y + z * z) >= 64 * 64
     total = float(power.sum())
+    rgb = np.asarray(image.convert("RGB").resize((64, 64), Image.Resampling.LANCZOS), dtype=np.float64)
     return {"sample_size": [256, 256],
+            "luminance_std": float(x.std()),
+            "mean_rgb": [round(float(v), 4) for v in rgb.mean(axis=(0, 1))],
             "high_frequency_energy_ratio": float(power[high].sum() / total)
             if total > 0 else 0.0,
             "residual_std": float((x - smooth).std()),
@@ -119,26 +128,51 @@ def describe(image: Image.Image) -> dict:
 
 def inspect_image(path: Path, include_metadata: bool = False) -> dict:
     data, digest = read_snapshot(path)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", Image.DecompressionBombWarning)
-        with Image.open(io.BytesIO(data), formats=list(sorted(FORMATS))) as first:
-            width, height = first.size
-            fmt = first.format
-            if (fmt not in FORMATS or width * height > MAX_PIXELS
-                    or getattr(first, "n_frames", 1) != 1):
-                raise InputRejected("unsupported format, dimensions or animation")
-            first.verify()
-        with Image.open(io.BytesIO(data), formats=list(sorted(FORMATS))) as image:
-            image.load()
-            result = {"status": "ok", "sha256": digest, "size_bytes": len(data),
-                      "format": fmt, "dimensions": [width, height],
-                      "metadata": metadata_inventory(image, include_metadata),
-                      "dhash": dhash(image), "features": describe(image),
-                      "model_attribution": {"status": "not-run",
-                          "reason": "No calibrated attribution adapter enabled."},
-                      "c2pa": {"status": "unsupported",
-                          "reason": "No signature validator enabled."}}
+    observed = {"sha256": digest, "size_bytes": len(data)}
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data), formats=list(sorted(FORMATS))) as first:
+                width, height = first.size
+                fmt = first.format
+                if (fmt not in FORMATS or width * height > MAX_PIXELS
+                        or getattr(first, "n_frames", 1) != 1):
+                    raise InputRejected("unsupported format, dimensions or animation")
+                first.verify()
+            with Image.open(io.BytesIO(data), formats=list(sorted(FORMATS))) as image:
+                image.load()
+                meta = metadata_inventory(image, include_metadata)
+                visual = ImageOps.exif_transpose(image)
+                result = {"status": "ok", **observed,
+                          "format": fmt, "dimensions": [width, height],
+                          "display_dimensions": list(visual.size),
+                          "metadata": meta, "dhash": dhash(visual),
+                          "features": describe(visual),
+                          "model_attribution": {"status": "not-run",
+                              "reason": "No calibrated attribution adapter enabled."},
+                          "c2pa": {"status": "unsupported",
+                              "reason": "No signature validator enabled."}}
+    except (OSError, ValueError, SyntaxError, OverflowError, TypeError,
+            IndexError, struct.error, Image.DecompressionBombError,
+            Image.DecompressionBombWarning) as exc:
+        return {"status": "rejected", **observed,
+                "error_type": type(exc).__name__}
     return result
+
+
+def comparison_hint(item: dict, ref: dict) -> dict | None:
+    """Conservative retrieval heuristic, not a calibrated similarity model."""
+    distance = hamming(item["dhash"], ref["dhash"])
+    exact = item["sha256"] == ref["sha256"]
+    a, b = item["features"], ref["features"]
+    color_delta = max(abs(x - y) for x, y in zip(a["mean_rgb"], b["mean_rgb"]))
+    informative = min(a["luminance_std"], b["luminance_std"]) >= MIN_CONTRAST
+    if not exact and not (informative and distance <= MAX_DHASH_DISTANCE
+                          and color_delta <= MAX_MEAN_COLOR_DELTA):
+        return None
+    return {"reference_sha256": ref["sha256"], "exact_bytes": exact,
+            "dhash_distance": distance, "mean_color_max_delta": color_delta,
+            "kind": "exact_bytes" if exact else "unvalidated_visual_candidate"}
 
 
 def candidates(root: Path) -> list[Path]:
@@ -182,24 +216,25 @@ def make_report(root: Path, corpus: Path | None = None,
         for ref in refs:
             if ref["status"] != "ok":
                 continue
-            distance = hamming(item["dhash"], ref["dhash"])
-            exact = item["sha256"] == ref["sha256"]
-            if exact or distance <= 6:
-                matches.append({"reference_sha256": ref["sha256"],
-                                "exact_bytes": exact, "dhash_distance": distance})
+            match = comparison_hint(item, ref)
+            if match is not None:
+                matches.append(match)
         item["corpus_matches"] = sorted(matches, key=lambda m: (
             not m["exact_bytes"], m["dhash_distance"], m["reference_sha256"]))
-    return {"schema_version": "1.0", "software_version": __version__,
+    return {"schema_version": "1.1", "software_version": __version__,
             "created_utc": utc_now(), "items": items,
             "reference_count": sum(ref["status"] == "ok" for ref in refs),
             "reference_rejected_count": sum(ref["status"] != "ok" for ref in refs),
             "configuration": {"max_bytes": MAX_BYTES, "max_pixels": MAX_PIXELS,
                               "max_files_per_input": MAX_FILES,
-                              "dhash_retrieval_threshold": 6,
+                              "dhash_retrieval_threshold": MAX_DHASH_DISTANCE,
+                              "minimum_luminance_std": MIN_CONTRAST,
+                              "max_mean_rgb_channel_delta": MAX_MEAN_COLOR_DELTA,
                               "include_metadata": include_metadata},
             "review_required": True,
             "limitations": ["Metadata is editable and unverified.",
                             "Descriptive statistics cannot identify an AI generator.",
+                            "Visual retrieval thresholds are heuristic and uncalibrated.",
                             "A dHash match is not proof of source or identity.",
                             "No signature validation or calibrated classifier.",
                             "No automated legal or investigative decision."]}
