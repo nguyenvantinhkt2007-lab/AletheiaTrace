@@ -2,7 +2,7 @@
 
 **Offline-first AI image provenance and forensic triage / Pháp chứng nguồn gốc ảnh AI.**
 
-Early MVP (0.1.1), for research and authorized examination of image files. Not a validated law-enforcement decision system. No personal identification, face matching, network scraping, or automated accusations.
+Research preview (0.2.0), for research and authorized examination of image files. Not a validated law-enforcement decision system. No personal identification, face matching, network scraping, or automated accusations.
 
 ## Tính năng
 
@@ -38,6 +38,25 @@ python examples/demo.py --out demo-output
 ```
 
 The demo creates geometric images only, including a mock ComfyUI prompt and a JPEG derivative. It generates JSON/HTML reports and checks expected exact/approximate retrieval and abstention. In GitHub Actions, each successful CI run publishes synthetic demo reports as an artifact (no real evidence or personal images). See [Actions](../../actions).
+
+## Local UI and research lab / Giao diện và phòng thử nghiệm
+
+```bash
+aletheia-web
+# Open http://127.0.0.1:8765 on the same computer.
+aletheia-lab profiles --group SD15=./known_sd15 --group SDXL=./known_sdxl --out profiles.json
+aletheia-lab compare ./sample.png --profiles profiles.json --out comparison.json
+```
+
+Use only authorized, independently documented reference images (at least eight unique informative files per group). Spectral comparisons are experimental, not calibrated origin predictions. Similarity scores are not probabilities. The result always abstains from model identification.
+
+Optional heavyweight dependencies and **trusted local Diffusers-format safetensors model directories** (no automatic model download):
+```bash
+python -m pip install ".[ml]"
+aletheia-lab vae ./sample.png --model A=./local_vae_a --model B=./local_vae_b --out vae.json
+aletheia-lab invert ./sample.png --model ./local_sd15_pipeline --steps 20 --size 512 --out inversion.json
+```
+Use `--device cuda` only on a suitably provisioned machine. CPU is the default; runtime, RAM and VRAM vary. No existing ComfyUI files are modified. The inversion command implements approximate DDIM round-trip for compatible SD-style pipelines, not recovery of the original prompt or seed. The local web UI supports base triage, not GPU jobs. See [research methods](docs/RESEARCH.md).
 
 ## Giới hạn quan trọng / Limitations
 

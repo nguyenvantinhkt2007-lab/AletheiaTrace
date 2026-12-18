@@ -31,3 +31,20 @@ jobs:
           path: demo-output/report/
           retention-days: 14
           if-no-files-found: error
+
+  ml-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install ".[ml]"
+      - run: python -m unittest discover -s tests -p test_ml_optional.py -v
+        env:
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
